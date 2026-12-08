@@ -1,4 +1,4 @@
-﻿/*==============================================================================
+/*==============================================================================
  Copyright (c) 2020 YaoYuan <ibireme@gmail.com>
 
  Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -893,6 +893,10 @@ static const yyjson_read_flag YYJSON_READ_ALLOW_SINGLE_QUOTED_STR   = 1 << 12;
     non-whitespace character with code point above `U+007F`. */
 static const yyjson_read_flag YYJSON_READ_ALLOW_UNQUOTED_KEY        = 1 << 13;
 
+/** Allow unescaped control characters U+0000 to U+001F in strings,
+    except for LF and CR (non-standard). */
+static const yyjson_read_flag YYJSON_READ_ALLOW_UNESCAPED_CTRL      = 1 << 14;
+
 /** Allow JSON5 format, see: [https://json5.org].
     This flag supports all JSON5 features with some additional extensions:
     - Accepts more escape sequences than JSON5 (e.g. `\a`, `\e`).
@@ -906,7 +910,8 @@ static const yyjson_read_flag YYJSON_READ_JSON5 =
     (1 << 10) | /* YYJSON_READ_ALLOW_EXT_ESCAPE */
     (1 << 11) | /* YYJSON_READ_ALLOW_EXT_WHITESPACE */
     (1 << 12) | /* YYJSON_READ_ALLOW_SINGLE_QUOTED_STR */
-    (1 << 13);  /* YYJSON_READ_ALLOW_UNQUOTED_KEY */
+    (1 << 13) | /* YYJSON_READ_ALLOW_UNQUOTED_KEY */
+    (1 << 14);  /* YYJSON_READ_ALLOW_UNESCAPED_CTRL */
 
 
 
@@ -5817,7 +5822,7 @@ yyjson_api_inline yyjson_val *yyjson_obj_iter_getn(yyjson_obj_iter *iter,
         size_t idx = iter->idx;
         size_t max = iter->max;
         yyjson_val *cur = iter->cur;
-        if (yyjson_unlikely(idx == max)) {
+        if (yyjson_unlikely(idx == max && max != 0)) {
             idx = 0;
             cur = unsafe_yyjson_get_first(iter->obj);
         }
@@ -7302,8 +7307,8 @@ yyjson_api_inline bool unsafe_yyjson_mut_obj_replace(yyjson_mut_val *obj,
         size_t i;
         for (i = 0; i < obj_len; i++) {
             if (unsafe_yyjson_equals_strn(cur_key, key->uni.str, key_len)) {
-                cur_key->next->tag = val->tag;
-                cur_key->next->uni.u64 = val->uni.u64;
+                val->next = cur_key->next->next;
+                cur_key->next = val;
                 return true;
             } else {
                 cur_key = cur_key->next->next;
