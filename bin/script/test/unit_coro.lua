@@ -971,7 +971,7 @@ runner.run(function(t)
                 if t:check(sk.valid, "只验证书链时能连上") then
                     srey.sync_close(sk)
                 end
-                -- 测试证书没有 SAN，主机名按 CN 比：设成服务端证书的 CN(见 bin/keys/create.sh)就该连得上
+                -- 测试证书的 SAN 含 srey-server(见 bin/keys/create.sh)，设成它就该连得上
                 t:eq(true, sssl.host(vhost, "srey-server"), "ssl_host 改成服务端证书的 CN")
                 sk = srey.connect(PACK_TYPE.NONE, SSL_VHOST, "127.0.0.1", TLS_PORT)
                 if t:check(sk.valid, "主机名与证书对得上时能连上") then

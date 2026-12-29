@@ -17,11 +17,14 @@ openssl x509 -req -days 3650 -%encry% -signkey ca.key -in ca.csr -out ca.crt -ex
 del ca_ext.cnf
 echo "-----------------ca finished--------------------"
 rem pkcs12 显式用 AES：OpenSSL 1.1 默认是 RC2-40，OpenSSL 3 不加载 legacy 读不了
-rem CN 用合法主机名：用例拿它测按 CN 比对主机名，OpenSSL 4 设主机名时拒收 @ 和 _
+rem CN 用合法主机名：用例拿它测主机名校验，OpenSSL 4 设主机名时拒收 @ 和 _
+rem OpenSSL 4.1 起主机名校验不再回退到 CN，测试证书要带 SAN
 for %%a in (%list%) do (
 	openssl genrsa -out %%a.key 2048 || (pause & exit /b 1)
 	openssl req -new -key %%a.key -out %%a.csr -subj "/C=CN/ST=SC/L=CD/O=Organization%%a/OU=srey%%a/CN=srey-%%a" || (pause & exit /b 1)
-	openssl x509 -req -days 3650 -%encry% -CA ca.crt -CAkey ca.key -CAserial serial.srl -CAcreateserial -in %%a.csr -out %%a.crt || (pause & exit /b 1)
+	echo subjectAltName=DNS:srey-%%a,DNS:localhost,IP:127.0.0.1>ext_%%a.cnf
+	openssl x509 -req -days 3650 -%encry% -CA ca.crt -CAkey ca.key -CAserial serial.srl -CAcreateserial -in %%a.csr -out %%a.crt -extfile ext_%%a.cnf || (pause & exit /b 1)
+	del ext_%%a.cnf
 	openssl verify -CAfile ca.crt %%a.crt || (pause & exit /b 1)
 	openssl pkcs12 -export -inkey %%a.key -in %%a.crt -certfile ca.crt -password pass:%p12psw% -certpbe AES-256-CBC -keypbe AES-256-CBC -macalg sha256 -out %%a.p12 || (pause & exit /b 1)
 	openssl pkcs12 -in %%a.p12 -password pass:%p12psw% -noout -info || (pause & exit /b 1)
