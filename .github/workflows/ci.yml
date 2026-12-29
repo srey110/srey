@@ -15,17 +15,28 @@ concurrency:
 
 jobs:
   test:
-    name: Build & test (Linux)
-    runs-on: ubuntu-latest
+    name: Build & test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake nasm perl openssl libssl-dev
+
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          command -v nasm >/dev/null 2>&1 || brew install nasm
 
       - name: Cache third-party dependencies
         uses: actions/cache@v4
@@ -55,7 +66,8 @@ jobs:
             exit 1
           fi
 
-      - name: Start test databases and MQTT broker
+      - name: Start test databases and MQTT broker (Linux)
+        if: runner.os == 'Linux'
         timeout-minutes: 10
         run: |
           docker compose up -d --wait
@@ -77,15 +89,16 @@ jobs:
       - name: Run C tests
         run: ./bin/test
 
-      - name: Run Lua tests
+      - name: Run Lua tests (Linux)
+        if: runner.os == 'Linux'
         run: ./bin/srey -d
 
       - name: Dump container logs on failure
-        if: failure()
+        if: failure() && runner.os == 'Linux'
         run: docker compose logs --tail=100
 
       - name: Stop test services
-        if: always()
+        if: always() && runner.os == 'Linux'
         run: docker compose down -v
 
   asan:
