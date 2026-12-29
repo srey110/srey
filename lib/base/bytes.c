@@ -41,7 +41,7 @@ void *memichr(const void *ptr, int32_t val, size_t maxlen) {
     val = _ascii_lower[(unsigned char)val];
     if (val < 'a'
         || val > 'z') {
-        return memchr(ptr, val, maxlen);
+        return (void *)memchr(ptr, val, maxlen);
     }
     while (maxlen--) {
         if (_ascii_lower[*buf] == val) {
