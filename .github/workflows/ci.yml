@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build & test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake nasm perl openssl libssl-dev
+
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          command -v nasm >/dev/null 2>&1 || brew install nasm
+
+      - name: Cache third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/openssl
+            deps/mimalloc
+            lib/openssl
+            lib/mimalloc
+            bin/libssl_*.a
+            bin/libcrypto_*.a
+            bin/libmimalloc_*.a
+          key: deps-${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('tools/deps.py', 'lib/base/config.h') }}
+
+      - name: Prepare third-party dependencies
+        run: python3 tools/deps.py
+
+      - name: Generate test certificates
+        run: sh bin/keys/create.sh
+
+      - name: Build (fail on warnings)
+        run: |
+          set -o pipefail
+          sh mk.sh all 2>&1 | tee build.log
+          if grep -nE ': (warning|error):' build.log; then
+            echo "::error::build emitted warnings; see log above"
+            exit 1
+          fi
+
+      - name: Start test databases and MQTT broker (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          docker compose up -d --wait
+          # 全新 runner 上容器初始化与 healthy 判定可能有短暂竞态，等端口真正可用
+          for i in $(seq 1 60); do
+            if timeout 1 bash -c '</dev/tcp/127.0.0.1/3306' 2>/dev/null \
+              && timeout 1 bash -c '</dev/tcp/127.0.0.1/5432' 2>/dev/null \
+              && timeout 1 bash -c '</dev/tcp/127.0.0.1/6379' 2>/dev/null \
+              && timeout 1 bash -c '</dev/tcp/127.0.0.1/27017' 2>/dev/null \
+              && timeout 1 bash -c '</dev/tcp/127.0.0.1/1884' 2>/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "services did not become ready"
+          docker compose ps
+          exit 1
+
+      - name: Run C tests
+        run: ./bin/test
+
+      - name: Run Lua tests (Linux)
+        if: runner.os == 'Linux'
+        run: ./bin/srey -d
+
+      - name: Dump container logs on failure
+        if: failure() && runner.os == 'Linux'
+        run: docker compose logs --tail=100
+
+      - name: Stop test services
+        if: always() && runner.os == 'Linux'
+        run: docker compose down -v
+
+  asan:
+    name: Debug + ASan/UBSan (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ASAN_OPTIONS: detect_leaks=0
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake nasm perl openssl libssl-dev
+
+      - name: Cache debug third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/openssl
+            deps/mimalloc
+            lib/openssl
+            lib/mimalloc
+            bin/libssld_*.a
+            bin/libcryptod_*.a
+            bin/libmimallocd_*.a
+          key: deps-${{ runner.os }}-${{ runner.arch }}-debug-${{ hashFiles('tools/deps.py', 'lib/base/config.h') }}
+
+      - name: Prepare debug third-party dependencies
+        run: python3 tools/deps.py debug
+
+      - name: Generate test certificates
+        run: sh bin/keys/create.sh
+
+      - name: Build tests with ASan/UBSan (fail on warnings)
+        run: |
+          set -o pipefail
+          sh mk.sh test debug asan 2>&1 | tee build.log
+          if grep -nE ': (warning|error):' build.log; then
+            echo "::error::build emitted warnings; see log above"
+            exit 1
+          fi
+
+      - name: Run C tests
+        run: ./bin/test
